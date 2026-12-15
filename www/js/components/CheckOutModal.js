@@ -36,6 +36,7 @@
  */
 
 import { printReceiptPhysical, downloadReceiptPdf } from "./Receipt.js";
+import { isOwnerView, revealGuestIds, getRevealedIdentity, formatIdLabel } from "./IdentityReveal.js";
 
 // Same reasoning as services/lockScreen.js: www/ is served unbundled,
 // so bare specifiers like "@capacitor/core" can't resolve in the
@@ -78,6 +79,9 @@ let _onCheckOutCallback = null; // ({ rooms, payment_method, payment_reference }
 let _onExtendNightsCallback = null; // (room, newNights) => Promise<Object> — resolves to the updated room
 let _getRelatedRoomsCallback = null; // (anchor, excludedRoomNames) => Object[]
 let _onDeleteBookingCallback = null; // (room) => Promise<boolean>
+let _onSwitchRoomCallback = null; // (room, targetRoom, { charged_rate }) => Promise<Object|null> — the moved room, or null on failure
+let _getAvailableRoomsCallback = null; // (excludedRoomNames) => Object[]
+let _switchPanelRoom = null; // room_name whose "Change room" panel is open
 let _pendingDeleteConfirm = new Set(); // room_name(s) currently in the "Confirm delete?" state
 
 // ─────────────────────────────────────────────────────
@@ -202,6 +206,17 @@ function _buildRoomBlock(room) {
         }
       </div>
 
+      ${
+        _onSwitchRoomCallback
+          ? `<button type="button" data-action="change-room" data-room="${room.room_name}"
+              class="text-[10px] px-2 py-1 rounded-md border transition-colors font-medium mr-1.5
+                     bg-gray-800 hover:bg-brand-700 text-gray-400 hover:text-white border-gray-700 hover:border-brand-500">
+              Change room
+            </button>`
+          : ""
+      }
+      ${_switchPanelRoom === room.room_name ? _buildSwitchPanel(room) : ""}
+
       <button type="button" data-action="delete-booking" data-room="${room.room_name}"
         class="delete-booking-btn text-[10px] px-2 py-1 rounded-md border transition-colors font-medium
                ${
@@ -255,6 +270,50 @@ function _buildRoomBlock(room) {
           ${_buildShopItemsHtml(room)}
         </div>
       </details>
+    </div>
+  `;
+}
+
+/** Inline "Change room" form: free rooms (typed rate, no ladder). Keeps its own values across re-renders via _switchDraft. */
+let _switchDraft = { showAll: false, roomName: null, rate: null };
+
+function _buildSwitchPanel(room) {
+  const free = _getAvailableRoomsCallback?.([]) ?? [];
+  const sameType = free.filter((r) => r.category_id && r.category_id === room.category_id);
+  const sameNames = new Set(sameType.map((r) => r.room_name));
+  const other = free.filter((r) => !sameNames.has(r.room_name));
+  const visible = _switchDraft.showAll || sameType.length === 0 ? [...sameType, ...other] : sameType;
+
+  if (visible.length === 0) {
+    return `<p class="text-xs text-gray-500 italic my-2">No free rooms to move to right now.</p>`;
+  }
+
+  const chosen = visible.find((r) => r.room_name === _switchDraft.roomName) ?? visible[0];
+  _switchDraft.roomName = chosen.room_name;
+  const currentRate = Number(room.charged_rate ?? room.base_rate);
+  const currentBase = Number(room.activeBooking?.base_rate ?? room.base_rate);
+  // Keep a negotiated rate when the new room costs the same; otherwise start from its base rate.
+  const defaultRate = Number(chosen.base_rate) === currentBase ? currentRate : Number(chosen.base_rate);
+  const rate = _switchDraft.rate ?? defaultRate;
+
+  const opts = (list) => list.map((r) => `<option value="${r.room_name}" ${r.room_name === chosen.room_name ? "selected" : ""}>${r.room_name} — ${_ksh(r.base_rate)}</option>`).join("");
+  const more = !_switchDraft.showAll && sameType.length > 0 && other.length > 0;
+
+  return `
+    <div class="co-switch-panel rounded-lg border border-brand-700/40 bg-gray-900 p-3 my-2 space-y-2" data-room="${room.room_name}">
+      <p class="text-xs text-gray-500">Move guest out of <span class="font-mono text-gray-300">${room.room_name}</span> to:</p>
+      <select class="co-switch-room w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white">
+        ${sameType.length ? `<optgroup label="Same category">${opts(sameType)}</optgroup>` : ""}
+        ${_switchDraft.showAll || sameType.length === 0 ? `<optgroup label="${sameType.length ? "Other rooms" : "Free rooms"}">${opts(other)}</optgroup>` : ""}
+      </select>
+      ${more ? `<button type="button" data-action="switch-show-all" class="text-xs font-semibold text-brand-400 hover:text-brand-300">Show all rooms (${other.length} more)</button>` : ""}
+      <label class="block text-[11px] font-semibold text-gray-500">Rate per night (type any amount)</label>
+      <input type="number" inputmode="numeric" min="1" step="1" value="${rate}"
+        class="co-switch-rate w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white font-mono" />
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" data-action="switch-cancel" class="py-2 rounded-lg text-xs font-medium bg-gray-800 hover:bg-gray-700 text-gray-300">Cancel</button>
+        <button type="button" data-action="switch-confirm" data-room="${room.room_name}" class="py-2 rounded-lg text-xs font-semibold text-white bg-brand-700 hover:bg-brand-600">Move guest</button>
+      </div>
     </div>
   `;
 }
@@ -315,6 +374,24 @@ function _buildRoomsSection() {
   `;
 }
 
+/** Phone for everyone; the ID number only after the owner unlocks it with their PIN. */
+function _buildGuestContactHtml(room) {
+  const b = room.activeBooking ?? {};
+  const phone = b.guest_phone
+    ? `<div class="flex justify-between mt-1"><span class="text-xs text-gray-500">Phone</span><span class="text-xs font-mono text-gray-300">${b.guest_phone}</span></div>`
+    : "";
+  if (!b.has_guest_id) return phone;
+
+  const label = formatIdLabel(b.guest_id_type);
+  const revealed = getRevealedIdentity(room.booking_id);
+  const value = revealed?.guest_id_number
+    ? `<span class="text-xs font-mono text-amber-300">${revealed.guest_id_number}</span>`
+    : isOwnerView()
+      ? `<button type="button" data-action="reveal-id" class="text-xs font-semibold text-brand-400 hover:text-brand-300">Reveal</button>`
+      : `<span class="text-xs text-gray-600">On file</span>`;
+  return `${phone}<div class="flex justify-between mt-1"><span class="text-xs text-gray-500">${label}</span>${value}</div>`;
+}
+
 /** Builds the full checkout panel shell. Called once on open. */
 function _buildCheckOutPanel() {
   const isGroup = _activeGroup.length > 1;
@@ -344,6 +421,7 @@ function _buildCheckOutPanel() {
           <span class="text-xs text-gray-500">Guest</span>
           <span class="text-sm font-semibold text-white">${booking.guest_name ?? "—"}</span>
         </div>
+        <div class="co-guest-contact">${_buildGuestContactHtml(first)}</div>
       </div>
 
       <div id="co-rooms-section">
@@ -483,6 +561,39 @@ function _wireRoomsSection() {
  * including ones added after the modal first opened.
  */
 function _onRoomsListClick(e) {
+  if (e.target.closest('[data-action="reveal-id"]')) {
+    const first = _activeGroup[0];
+    revealGuestIds([first?.booking_id]).then((res) => {
+      if (res) _refreshGuestContact();
+    });
+    return;
+  }
+
+  const changeBtn = e.target.closest('[data-action="change-room"]');
+  if (changeBtn) {
+    const name = changeBtn.dataset.room;
+    _switchPanelRoom = _switchPanelRoom === name ? null : name;
+    _switchDraft = { showAll: false, roomName: null, rate: null };
+    _refreshRoomsSection();
+    return;
+  }
+  if (e.target.closest('[data-action="switch-cancel"]')) {
+    _switchPanelRoom = null;
+    _refreshRoomsSection();
+    return;
+  }
+  if (e.target.closest('[data-action="switch-show-all"]')) {
+    _readSwitchDraft();
+    _switchDraft.showAll = true;
+    _refreshRoomsSection();
+    return;
+  }
+  const confirmSwitch = e.target.closest('[data-action="switch-confirm"]');
+  if (confirmSwitch) {
+    _handleSwitchConfirm(confirmSwitch);
+    return;
+  }
+
   const deleteBtn = e.target.closest('[data-action="delete-booking"]');
   if (deleteBtn) {
     _handleDeleteBookingClick(deleteBtn);
@@ -569,6 +680,54 @@ async function _handleExtendNightsClick(triggerBtn) {
   }
 }
 
+function _readSwitchDraft() {
+  const panel = document.querySelector(".co-switch-panel");
+  if (!panel) return;
+  _switchDraft.roomName = panel.querySelector(".co-switch-room")?.value ?? _switchDraft.roomName;
+  const rateVal = panel.querySelector(".co-switch-rate")?.value;
+  _switchDraft.rate = rateVal === "" || rateVal == null ? null : Number(rateVal);
+}
+
+/** Re-renders just the guest block so a freshly revealed ID shows without touching form state. */
+function _refreshGuestContact() {
+  const host = document.querySelector("#checkout-modal .co-guest-contact");
+  if (host && _activeGroup[0]) host.innerHTML = _buildGuestContactHtml(_activeGroup[0]);
+}
+
+async function _handleSwitchConfirm(btn) {
+  const roomName = btn.dataset.room;
+  const room = _activeGroup.find((r) => r.room_name === roomName);
+  const validationMsg = document.getElementById("co-validation-msg");
+  if (!room || !_onSwitchRoomCallback) return;
+
+  _readSwitchDraft();
+  const target = (_getAvailableRoomsCallback?.([]) ?? []).find((r) => r.room_name === _switchDraft.roomName);
+  const rate = Number(document.querySelector(".co-switch-rate")?.value);
+  if (!target || !(rate > 0)) {
+    if (validationMsg) {
+      validationMsg.textContent = !target ? "Pick a room to move to." : "Enter a rate for the new room.";
+      validationMsg.classList.remove("hidden");
+    }
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "Moving…";
+  const moved = await _onSwitchRoomCallback(room, target, { charged_rate: rate });
+  if (!moved) {
+    btn.disabled = false;
+    btn.textContent = "Move guest";
+    return;
+  }
+
+  // Swap the moved room into the open group in place of the old one.
+  _activeGroup = _activeGroup.map((r) => (r.room_name === roomName ? { ...moved, selected_nights: r.selected_nights } : r));
+  _switchPanelRoom = null;
+  validationMsg?.classList.add("hidden");
+  _refreshRoomsSection();
+  _refreshGuestContact();
+}
+
 /**
  * Handles a click on a room's "Delete booking" button — an in-place
  * two-tap confirm (button text flips to "Confirm delete?" for ~3s,
@@ -635,6 +794,18 @@ function _wireCheckOutPanel() {
   // Delegated listener for shop-item buttons + room removal, scoped to
   // the stable #co-rooms-section wrapper so it survives re-renders.
   roomsSection.addEventListener("click", _onRoomsListClick);
+
+  // Change-room: picking a different room re-derives the default rate (a negotiated rate carries over
+  // only when the new room has the same base price).
+  roomsSection.addEventListener("change", (e) => {
+    if (!e.target.classList.contains("co-switch-room")) return;
+    const room = _activeGroup.find((r) => r.room_name === _switchPanelRoom);
+    const target = (_getAvailableRoomsCallback?.([]) ?? []).find((r) => r.room_name === e.target.value);
+    const rateEl = document.querySelector(".co-switch-rate");
+    if (!room || !target || !rateEl) return;
+    const sameBase = Number(target.base_rate) === Number(room.activeBooking?.base_rate ?? room.base_rate);
+    rateEl.value = sameBase ? Number(room.charged_rate ?? room.base_rate) : Number(target.base_rate);
+  });
 
   // Add-room dropdown (rebuilt each refresh, wire it fresh here too)
   _wireAddRoomRow();
@@ -715,7 +886,7 @@ function _wireCheckOutPanel() {
  * }} callbacks
  */
 export function openModal(room, callbacks) {
-  const { onAddShop, onCheckOut, onExtendNights, getRelatedRooms, onDeleteBooking } = callbacks;
+  const { onAddShop, onCheckOut, onExtendNights, getRelatedRooms, onDeleteBooking, onSwitchRoom, getAvailableRooms } = callbacks;
 
   const modal = document.getElementById("checkout-modal");
   const overlay = document.getElementById("modal-overlay");
@@ -736,6 +907,10 @@ export function openModal(room, callbacks) {
   _onExtendNightsCallback = typeof onExtendNights === "function" ? onExtendNights : null;
   _getRelatedRoomsCallback = typeof getRelatedRooms === "function" ? getRelatedRooms : () => [];
   _onDeleteBookingCallback = typeof onDeleteBooking === "function" ? onDeleteBooking : null;
+  _onSwitchRoomCallback = typeof onSwitchRoom === "function" ? onSwitchRoom : null;
+  _getAvailableRoomsCallback = typeof getAvailableRooms === "function" ? getAvailableRooms : null;
+  _switchPanelRoom = null;
+  _switchDraft = { showAll: false, roomName: null, rate: null };
   _pendingDeleteConfirm = new Set();
 
   // Inject HTML
@@ -788,6 +963,9 @@ export function closeModal() {
   _onExtendNightsCallback = null;
   _getRelatedRoomsCallback = null;
   _onDeleteBookingCallback = null;
+  _onSwitchRoomCallback = null;
+  _getAvailableRoomsCallback = null;
+  _switchPanelRoom = null;
   _pendingDeleteConfirm = new Set();
 }
 

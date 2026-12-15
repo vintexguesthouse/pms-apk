@@ -190,6 +190,36 @@ export async function deleteBooking(airtableId) {
   return _apiFetch(`/api/bookings/${airtableId}`, { method: "DELETE" });
 }
 
+/**
+ * Moves an ACTIVE booking to another free room. `charged_rate` is
+ * free-form (any positive amount the attendant types); omit it to keep
+ * the booking's current rate. The gateway updates the booking and any
+ * linked reservation line item in one atomic batch.
+ * @param {string} bookingId
+ * @param {{ room_name: string, charged_rate?: number }} payload
+ */
+export async function switchBookingRoom(bookingId, { room_name, charged_rate } = {}) {
+  return _apiFetch(`/api/bookings/${bookingId}/switch-room`, {
+    method: "PATCH",
+    body: JSON.stringify({ room_name, ...(charged_rate !== undefined ? { charged_rate } : {}) })
+  });
+}
+
+/**
+ * OWNER ONLY. Returns guest ID numbers for the given bookings, but only
+ * if `pin` is the owner's own login PIN (re-verified server-side on
+ * every call — the session token alone is not enough).
+ * @param {string} pin
+ * @param {string[]} bookingIds
+ * @returns {Promise<{ ok: boolean, identities?: Object, error?: string }>}
+ */
+export async function revealGuestIdentity(pin, bookingIds) {
+  return _apiFetch("/api/identity/reveal", {
+    method: "POST",
+    body: JSON.stringify({ pin, bookingIds })
+  });
+}
+
 // ── Reservations (website bookings) ──────────────────
 
 // 10. FETCH RESERVATIONS
@@ -220,6 +250,15 @@ export async function patchReservation(reservationId, { status, ...rest }) {
     method: "PATCH",
     body: JSON.stringify(fields)
   });
+}
+
+/**
+ * Deletes a reservation and its line items, at any stage. Bookings that
+ * were already created from it (checked-in rooms) are not touched.
+ * @param {string} reservationId
+ */
+export async function deleteReservation(reservationId) {
+  return _apiFetch(`/api/reservations/${reservationId}`, { method: "DELETE" });
 }
 
 // ── Expenses ──────────────────────────────────────────

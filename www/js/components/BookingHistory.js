@@ -31,6 +31,7 @@
  */
 
 import { showToast } from "../services/toast.js";
+import { isOwnerView, revealGuestIds, getRevealedIdentity, formatIdLabel } from "./IdentityReveal.js";
 
 // Same reasoning as services/lockScreen.js, services/updateCheck.js, and
 // components/Receipt.js: www/ is served unbundled, so bare specifiers like
@@ -51,6 +52,7 @@ const Directory = { Cache: "CACHE" };
 let _lastBookings = [];
 let _onDelete = null;
 let _onLogPastStay = null;
+let _onReceipt = null;
 let _searchQuery = "";
 let _dateFrom = "";
 let _dateTo = "";
@@ -130,13 +132,22 @@ function _normalizeBooking(b) {
     room_name: b.room_name ?? "—",
     amount_paid: amountPaid,
     payment_status: b.payment_status ?? null,
-    attendant: b.created_by ?? b.attendant ?? "—"
+    attendant: b.created_by ?? b.attendant ?? "—",
+    guest_phone: b.guest_phone ?? null,
+    has_guest_id: Boolean(b.has_guest_id),
+    guest_id_type: b.guest_id_type ?? null,
+    client_booking_ref: b.Client_Booking_Ref ?? b.client_booking_ref ?? null,
+    raw: b // full record, for building receipts
   };
 }
 
 function _matchesSearch(row, query) {
   if (!query) return true;
-  return row.guest_name.toLowerCase().includes(query) || row.room_name.toLowerCase().includes(query);
+  return (
+    row.guest_name.toLowerCase().includes(query) ||
+    row.room_name.toLowerCase().includes(query) ||
+    String(row.guest_phone ?? "").replace(/\s/g, "").includes(query.replace(/\s/g, ""))
+  );
 }
 
 /**
@@ -368,6 +379,21 @@ async function _exportVisibleRows() {
 // HTML builders
 // ─────────────────────────────────────────────────────
 
+/** "ID on file" for everyone; the number itself only after the owner unlocks it with their PIN. */
+function _buildIdLine(row) {
+  if (!row.has_guest_id) return "";
+  const label = formatIdLabel(row.guest_id_type);
+  const revealed = getRevealedIdentity(row.id);
+  if (revealed?.guest_id_number) {
+    return `<p class="text-xs text-amber-300 mt-0.5 font-mono">${_escapeHtml(label)}: ${_escapeHtml(revealed.guest_id_number)}</p>`;
+  }
+  return `<p class="text-xs text-gray-600 mt-0.5">${_escapeHtml(label)} on file${
+    isOwnerView()
+      ? ` · <button type="button" data-action="reveal-id" data-booking-id="${row.id}" class="text-brand-400 hover:text-brand-300 font-semibold">Reveal</button>`
+      : ""
+  }</p>`;
+}
+
 function _buildCard(row) {
   const isPending = _pendingDeleteIds.has(String(row.id));
   return `
@@ -382,6 +408,8 @@ function _buildCard(row) {
             <span class="text-gray-700 mx-1">·</span>
             ${_fmtDate(row.check_in)} → ${_calcCheckOutLabel(row.check_in, row.nights)}
           </p>
+          ${row.guest_phone ? `<p class="text-xs text-gray-500 mt-0.5 font-mono">${_escapeHtml(row.guest_phone)}</p>` : ""}
+          ${_buildIdLine(row)}
         </div>
         <div class="text-right shrink-0">
           <p class="text-sm font-mono font-semibold text-emerald-400">${_ksh(row.amount_paid)}</p>
@@ -390,6 +418,19 @@ function _buildCard(row) {
       </div>
       <div class="flex items-center justify-between mt-2.5 pt-2.5 border-t border-gray-800/70">
         <p class="text-[11px] text-gray-600">Attended by <span class="text-gray-500">${_escapeHtml(row.attendant)}</span></p>
+        <div class="flex items-center gap-1.5">
+        ${
+          _onReceipt
+            ? `<button type="button" data-action="receipt" data-mode="download" data-booking-id="${row.id}"
+                class="text-[10px] px-2 py-1 rounded-md border bg-gray-800 hover:bg-brand-700 text-gray-400 hover:text-white border-gray-700 hover:border-brand-500 transition-colors font-medium">⬇ Receipt</button>
+               ${
+                 Capacitor.isNativePlatform()
+                   ? ""
+                   : `<button type="button" data-action="receipt" data-mode="print" data-booking-id="${row.id}"
+                class="text-[10px] px-2 py-1 rounded-md border bg-gray-800 hover:bg-brand-700 text-gray-400 hover:text-white border-gray-700 hover:border-brand-500 transition-colors font-medium">🖨 Print</button>`
+               }`
+            : ""
+        }
         <button type="button" data-action="delete-booking" data-booking-id="${row.id}"
           class="bh-delete-btn text-[10px] px-2 py-1 rounded-md border transition-colors font-medium
                  ${isPending
@@ -397,6 +438,7 @@ function _buildCard(row) {
                    : "bg-gray-800 hover:bg-red-900/40 text-gray-500 hover:text-red-400 border-gray-700 hover:border-red-700"}">
           ${isPending ? "Confirm?" : "Delete"}
         </button>
+        </div>
       </div>
     </div>
   `;
@@ -577,6 +619,30 @@ function _wireDeleteDelegation(container) {
   container.dataset.deleteWired = "true";
 
   container.addEventListener("click", async (e) => {
+    const receiptBtn = e.target.closest('[data-action="receipt"]');
+    if (receiptBtn && typeof _onReceipt === "function") {
+      const row = _lastBookings.find((r) => String(r.id) === String(receiptBtn.dataset.bookingId));
+      if (!row) return;
+      // Same stay = same booking ref + guest; a group gets one combined receipt.
+      const stay = row.client_booking_ref
+        ? _lastBookings.filter((r) => r.client_booking_ref === row.client_booking_ref && r.guest_name === row.guest_name)
+        : [row];
+      receiptBtn.disabled = true;
+      try {
+        await _onReceipt(stay, receiptBtn.dataset.mode);
+      } finally {
+        receiptBtn.disabled = false;
+      }
+      return;
+    }
+
+    const revealBtn = e.target.closest('[data-action="reveal-id"]');
+    if (revealBtn) {
+      const result = await revealGuestIds([revealBtn.dataset.bookingId]);
+      if (result) _renderList();
+      return;
+    }
+
     const btn = e.target.closest('[data-action="delete-booking"]');
     if (!btn || typeof _onDelete !== "function") return;
 
@@ -635,7 +701,7 @@ function _wireDeleteDelegation(container) {
  *   asks the caller to (same callback-injection pattern as every other
  *   modal trigger in this app).
  */
-export function renderBookingHistory(bookings, { onDelete, onLogPastStay } = {}) {
+export function renderBookingHistory(bookings, { onDelete, onLogPastStay, onReceipt } = {}) {
   const container = document.getElementById("history-container");
   if (!container) {
     console.error("[BookingHistory] #history-container not found in DOM.");
@@ -644,6 +710,7 @@ export function renderBookingHistory(bookings, { onDelete, onLogPastStay } = {})
 
   _onDelete = onDelete ?? null;
   _onLogPastStay = onLogPastStay ?? null;
+  _onReceipt = onReceipt ?? null;
   _lastBookings = (Array.isArray(bookings) ? bookings : [])
     .filter((b) => !b.is_active)
     .map(_normalizeBooking)

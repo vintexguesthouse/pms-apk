@@ -148,11 +148,10 @@ function _buildRatesSection() {
             <label class="text-xs font-semibold text-gray-400 truncate" for="ps-rate-${id}">${room.room_name}</label>
             <span class="text-[11px] text-gray-500 whitespace-nowrap ml-2">Base: ${_ksh(room.base_rate)}</span>
           </div>
-          <select id="ps-rate-${id}" data-room="${room.room_name}"
-            class="ps-rate-select w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white
-                   focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-colors">
-            ${_buildRateOptions(room.base_rate, chargedRate)}
-          </select>
+          <input id="ps-rate-${id}" data-room="${room.room_name}" type="number" inputmode="numeric"
+            min="1" step="1" value="${chargedRate}" placeholder="Type any amount"
+            class="ps-rate-input w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white font-mono
+                   placeholder-gray-600 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-colors" />
           <div class="ps-variance-container mt-1.5 ${variance === 0 ? "hidden" : ""}" data-room="${room.room_name}">
             <p class="text-[10px] uppercase font-bold tracking-wider text-gray-500">
               Variance: <span class="ps-variance-value ${variance > 0 ? "text-emerald-400" : "text-red-400"}">
@@ -268,6 +267,9 @@ function _validateForm() {
   if (_selectedRoomNames.size === 0) return { valid: false, message: "Select at least one room." };
   if (!Number.isInteger(nights) || nights < 1) return { valid: false, message: "Enter a valid number of nights." };
 
+  const badRate = _selectedRooms().find((r) => !(Number(_rateSelections[r.room_name] ?? r.base_rate) > 0));
+  if (badRate) return { valid: false, message: `Enter a rate for ${badRate.room_name}.` };
+
   const dateCheck = validateBackdateDate(dateStr);
   if (!dateCheck.valid) return { valid: false, message: dateCheck.message };
 
@@ -374,22 +376,26 @@ function _wireForm() {
   // across every _refreshRatesSection() re-render. Mirrors CheckInModal's
   // _onRoomsListChange rate-select + variance-display handling.
   const ratesSection = document.getElementById("ps-rates-section");
-  ratesSection?.addEventListener("change", (e) => {
-    const rateSelect = e.target.closest(".ps-rate-select");
-    if (!rateSelect) return;
+  ratesSection?.addEventListener("input", (e) => {
+    const rateInput = e.target.closest(".ps-rate-input");
+    if (!rateInput) return;
 
-    const roomName = rateSelect.dataset.room;
+    const roomName = rateInput.dataset.room;
     const room = _selectedRooms().find((r) => r.room_name === roomName);
     if (!room) return;
 
-    const selectedRate = Number(rateSelect.value);
+    // Typed freely (no fixed ladder); empty/invalid stores NaN and
+    // _validateForm() blocks submit until every selected room has a rate.
+    const selectedRate = rateInput.value === "" ? NaN : Number(rateInput.value);
     _rateSelections[roomName] = selectedRate;
 
     const varianceContainer = ratesSection.querySelector(`.ps-variance-container[data-room="${roomName}"]`);
     const varianceValue = varianceContainer?.querySelector(".ps-variance-value");
     const variance = selectedRate - Number(room.base_rate);
 
-    if (variance !== 0) {
+    if (!Number.isFinite(variance)) {
+      varianceContainer?.classList.add("hidden");
+    } else if (variance !== 0) {
       varianceContainer.classList.remove("hidden");
       varianceValue.textContent = `${variance > 0 ? "+" : ""}${variance} KSH`;
       varianceValue.className = `ps-variance-value ${variance > 0 ? "text-emerald-400" : "text-red-400"}`;

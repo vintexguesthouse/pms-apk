@@ -63,7 +63,9 @@ import {
   fetchReservations,
   fetchReservationLineItems,
   patchReservationLineItem as patchReservationLineItemAPI,
-  patchReservation as patchReservationAPI
+  patchReservation as patchReservationAPI,
+  switchBookingRoom,
+  deleteReservation as deleteReservationAPI
 } from "./services/api.js";
 
 import { initAuthGate, getActiveUser, getActiveRole, clearSession } from "./services/auth.js";
@@ -866,6 +868,7 @@ function _onCardClick(room) {
       onCheckOut: _handleCheckOut,
       onExtendNights: _handleExtendNights,
       onDeleteBooking: _handleDeleteBooking,
+      onSwitchRoom: _handleSwitchRoomFromCheckout,
       // Inject the selectors
       getRelatedRooms: (anchor, excluded) => getRelatedRooms(anchor, excluded),
       getAvailableRooms: (excluded) => getAvailableRooms(excluded)
@@ -948,6 +951,9 @@ async function _handleCheckIn(groupFormData) {
         shop_charge: 0,
         grand_total: formData.grand_total,
         Client_Booking_Ref: formData.Client_Booking_Ref,
+        guest_phone: formData.guest_phone,
+        guest_id_type: formData.guest_id_type,
+        has_guest_id: true,
         is_active: true
       }
     };
@@ -986,6 +992,10 @@ async function _handleCheckIn(groupFormData) {
     // Same ref CheckInModal generated for the whole group — this is
     // the anchor state.js/CheckOutModal use to find sibling rooms.
     Client_Booking_Ref: formData.Client_Booking_Ref,
+    // Guest contact + ID — mandatory at check-in (the gateway re-validates).
+    guest_phone: formData.guest_phone,
+    guest_id_type: formData.guest_id_type,
+    guest_id_number: formData.guest_id_number,
     // Only present when CheckInModal's backdate toggle was on — omit
     // rather than send is_backdated: false, matching the field's
     // hasOwnProperty-gated pass-through in sanitizeBookingFields.
@@ -1553,6 +1563,50 @@ function _renderSyncIndicator(status) {
 
 // Import the component
 import { renderBookingHistory } from "./components/BookingHistory.js";
+import { downloadReceiptPdf, printReceiptPhysical } from "./components/Receipt.js";
+
+/**
+ * Booking History → Download/Print receipt. `rows` = every closed booking
+ * of the same stay (same Client_Booking_Ref + guest), so a group gets one
+ * combined receipt like it did at checkout. Shop items live in their own
+ * table, so they're fetched per booking here. Guest ID is never on a receipt.
+ */
+async function _handleHistoryReceipt(rows, mode) {
+  showToast("info", "Preparing receipt…", rows[0]?.guest_name);
+
+  const rooms = await Promise.all(
+    rows.map(async (row) => {
+      const b = row.raw;
+      const itemsResult = await fetchShopLineItems({ bookingId: row.id });
+      const items = itemsResult.ok ? itemsResult.items : [];
+      const shop_items = items.map((i) => ({ name: i.item_name, qty: i.qty, unit_price: i.unit_price }));
+      const shop_total = items.reduce((sum, i) => sum + Number(i.qty ?? 0) * Number(i.unit_price ?? 0), 0);
+      const nights = Number(b.nights || 1);
+      const rate = Number(b.charged_rate || b.base_rate || 0);
+      return {
+        room_name: b.room_name,
+        guest_name: b.guest_name,
+        nights,
+        charged_rate: rate,
+        base_rate: Number(b.base_rate || rate),
+        check_in: b.check_in,
+        shop_items,
+        shop_total,
+        payment_method: b.payment_method,
+        payment_status: b.payment_status,
+        // A closed booking settled at checkout (status "paid") owes nothing;
+        // otherwise fall back to what was actually recorded as paid.
+        amount_paid: b.payment_status === "paid" ? rate * nights + shop_total : Number(b.amount_paid || 0)
+      };
+    })
+  );
+
+  // Receipt.js reads "amount paid" from the FIRST room only, so fold the group's total into it.
+  if (rooms.length > 1) rooms[0].amount_paid = rooms.reduce((sum, r) => sum + r.amount_paid, 0);
+
+  if (mode === "print") await printReceiptPhysical(rooms);
+  else await downloadReceiptPdf(rooms);
+}
 
 async function _renderHistoryView() {
   const container = document.getElementById("history-container");
@@ -1571,7 +1625,8 @@ async function _renderHistoryView() {
     // Pass the raw bookings array to the component
     renderBookingHistory(result.bookings, {
       onDelete: _handleDeleteHistoryBooking,
-      onLogPastStay: _handleOpenPastStayModal
+      onLogPastStay: _handleOpenPastStayModal,
+      onReceipt: _handleHistoryReceipt
     });
   } else {
     container.innerHTML = '<p class="text-red-500 text-center py-10">Failed to load history.</p>';
@@ -1602,7 +1657,11 @@ function _renderReservationsView() {
   const { reservations, reservationLineItems } = getState();
   renderReservationsTab(reservations, reservationLineItems, {
     getAvailableRoomsForCategory: (categoryId, excludeNames) => getAvailableRoomsByCategory(categoryId, excludeNames),
+    getAllAvailableRooms: (excludeNames) => getAvailableRooms(excludeNames),
+    getAssignedBooking: _getAssignedBookingForLineItem,
     onAssignRoom: _handleAssignReservationRoom,
+    onSwitchRoom: _handleSwitchReservationRoom,
+    onDeleteReservation: _handleDeleteReservation,
     onCancelLineItem: _handleCancelLineItem,
     onConfirmReservation: _handleConfirmReservation,
     onCancelReservation: _handleCancelReservation
@@ -1628,7 +1687,25 @@ function _renderReservationsBadge() {
  * @param {Object} lineItem
  * @param {Object} room
  */
-async function _handleAssignReservationRoom(reservation, lineItem, room) {
+/** The occupied room (from live state) backing a checked-in line item — feeds the Change-room panel's defaults. */
+function _getAssignedBookingForLineItem(lineItem) {
+  if (!lineItem?.assigned_booking_id) return null;
+  const room = getState().rooms.find((r) => String(r.booking_id) === String(lineItem.assigned_booking_id));
+  if (!room) return null;
+  return {
+    room_name: room.room_name,
+    base_rate: Number(room.activeBooking?.base_rate ?? room.base_rate),
+    charged_rate: Number(room.charged_rate ?? room.activeBooking?.charged_rate)
+  };
+}
+
+/**
+ * Assigns a free room to a reservation line item = a REAL check-in, so
+ * it carries the guest's phone + ID/passport (captured in the Reservations
+ * panel) and a freely-typed nightly rate.
+ * @returns {Promise<boolean>} true once the booking exists (closes the panel)
+ */
+async function _handleAssignReservationRoom(reservation, lineItem, room, { charged_rate, identity } = {}) {
   const created_by = getActiveUser() ?? "unknown";
 
   const checkInDate = new Date();
@@ -1646,38 +1723,34 @@ async function _handleAssignReservationRoom(reservation, lineItem, room) {
     check_in: _todayISO(),
     room_type: room.room_type,
     base_rate: Number(room.base_rate),
-    // Room rates stay staff-adjustable at check-in time, independent
-    // of the website's fixed category price — default to the room's
-    // own base rate here; front desk can adjust it later the same way
-    // as any other booking, via the normal checkout flow.
-    charged_rate: Number(room.base_rate),
+    // Typed by the attendant in the assign panel (defaults to the room's base rate).
+    charged_rate: Number(charged_rate > 0 ? charged_rate : room.base_rate),
     payment_status: "unpaid",
     amount_paid: 0,
     is_active: true,
-    created_by
+    created_by,
+    guest_phone: identity?.guest_phone,
+    guest_id_type: identity?.guest_id_type,
+    guest_id_number: identity?.guest_id_number
   });
 
   if (!result.ok) {
     setSyncStatus("error");
-    showToast(
-      "error",
-      "Check-in failed",
-      result.error ?? `Could not check ${reservation.guest_name} into ${room.room_name}.`
-    );
-    return;
+    showToast("error", "Check-in failed", result.error ?? `Could not check ${reservation.guest_name} into ${room.room_name}.`);
+    return false; // keep the panel open so nothing typed is lost
   }
+
+  // rooms.room_name is stored ALL CAPS and assigned_room_name references it.
+  const assignedRoomName = String(room.room_name).toUpperCase();
 
   const patchResult = await patchReservationLineItemAPI(lineItem.line_item_id, {
     status: "checked_in",
-    assigned_room_name: room.room_name,
+    assigned_room_name: assignedRoomName,
     assigned_booking_id: result.booking_id
   });
 
   if (!patchResult.ok) {
-    // The booking itself landed fine — only the reservation-tracking
-    // row failed to update. Don't roll back the check-in for this;
-    // surface it so the front desk knows the reservation card may
-    // look stale until they retry/refresh.
+    // The booking itself landed fine — only the reservation-tracking row failed.
     setSyncStatus("error");
     showToast(
       "error",
@@ -1691,11 +1764,140 @@ async function _handleAssignReservationRoom(reservation, lineItem, room) {
 
   patchReservationLineItemState(lineItem.line_item_id, {
     status: "checked_in",
-    assigned_room_name: room.room_name,
+    assigned_room_name: assignedRoomName,
     assigned_booking_id: result.booking_id
   });
 
   await _loadRooms(); // Refresh the grid so the newly-occupied room shows up.
+  return true;
+}
+
+// ─────────────────────────────────────────────────────
+// Switching rooms (after reservation / at check-in / mid-stay)
+// ─────────────────────────────────────────────────────
+
+/**
+ * Moves an active booking to another free room: one gateway call (which
+ * updates the booking + any linked reservation line item atomically),
+ * then mirrors it in local state so the grid flips instantly.
+ * @returns {Promise<{ ok: boolean, error?: string }>}
+ */
+async function _switchBookingToRoom({ bookingId, fromRoomName, toRoom, chargedRate }) {
+  setSyncStatus("saving");
+  const result = await switchBookingRoom(bookingId, {
+    room_name: toRoom.room_name,
+    charged_rate: chargedRate
+  });
+
+  if (!result.ok) {
+    setSyncStatus("error");
+    showToast("error", "Could not change room", result.error ?? "The room change did not save.");
+    return result;
+  }
+
+  const rooms = getState().rooms;
+  const oldRoom = rooms.find((r) => _normalizeRoomKey(r.room_name) === _normalizeRoomKey(fromRoomName));
+  const finalRate = Number(result.charged_rate ?? chargedRate);
+
+  if (oldRoom) {
+    const carried = { ...oldRoom };
+    patchRoom(oldRoom.room_name, {
+      status: "available",
+      booking_id: null,
+      activeBooking: null,
+      guest_name: null,
+      nights: null,
+      charged_rate: null,
+      Client_Booking_Ref: null,
+      amount_paid: 0,
+      payment_status: null,
+      check_in: null,
+      shop_items: [],
+      shop_total: 0
+    });
+    patchRoom(toRoom.room_name, {
+      status: "occupied",
+      error: null,
+      booking_id: carried.booking_id,
+      guest_name: carried.guest_name,
+      nights: carried.nights,
+      charged_rate: finalRate,
+      payment_status: carried.payment_status,
+      amount_paid: carried.amount_paid,
+      check_in: carried.check_in,
+      shop_items: carried.shop_items ?? [],
+      shop_total: carried.shop_total ?? 0,
+      Client_Booking_Ref: carried.Client_Booking_Ref ?? null,
+      activeBooking: carried.activeBooking
+        ? { ...carried.activeBooking, room_name: toRoom.room_name, base_rate: Number(toRoom.base_rate), charged_rate: finalRate }
+        : null
+    });
+  }
+
+  setSyncStatus("synced");
+  showToast("success", "Room changed", `${fromRoomName} → ${toRoom.room_name}`);
+  await _loadRooms();
+  return result;
+}
+
+/** Reservations tab → "Change room" on a checked-in line item. */
+async function _handleSwitchReservationRoom(reservation, lineItem, room, { charged_rate } = {}) {
+  if (!lineItem.assigned_booking_id) {
+    showToast("error", "Cannot change room", "This line item has no linked booking.");
+    return false;
+  }
+  const result = await _switchBookingToRoom({
+    bookingId: lineItem.assigned_booking_id,
+    fromRoomName: lineItem.assigned_room_name,
+    toRoom: room,
+    chargedRate: charged_rate
+  });
+  if (!result.ok) return false;
+
+  patchReservationLineItemState(lineItem.line_item_id, { assigned_room_name: String(room.room_name).toUpperCase() });
+  return true;
+}
+
+/** Checkout panel → "Change room" on an occupied room (walk-ins and reservations alike). */
+async function _handleSwitchRoomFromCheckout(room, targetRoom, { charged_rate } = {}) {
+  if (!room?.booking_id) {
+    showToast("error", "Cannot change room", "This room has no booking id.");
+    return null;
+  }
+  const result = await _switchBookingToRoom({
+    bookingId: room.booking_id,
+    fromRoomName: room.room_name,
+    toRoom: targetRoom,
+    chargedRate: charged_rate
+  });
+  if (!result.ok) return null;
+
+  // Keep any linked reservation card in step without waiting for the next poll.
+  const linked = getState().reservationLineItems.find((li) => String(li.assigned_booking_id) === String(room.booking_id));
+  if (linked) {
+    patchReservationLineItemState(linked.line_item_id, { assigned_room_name: String(targetRoom.room_name).toUpperCase() });
+  }
+  return getState().rooms.find((r) => r.room_name === targetRoom.room_name) ?? null;
+}
+
+/** Reservations tab → Delete, at any stage. Bookings already created from it are left untouched. */
+async function _handleDeleteReservation(reservation) {
+  showToast("info", "Deleting reservation…", reservation.guest_name);
+  const result = await deleteReservationAPI(reservation.airtable_id);
+  if (!result.ok) {
+    showToast("error", "Could not delete reservation", result.error);
+    return;
+  }
+
+  const { reservations, reservationLineItems } = getState();
+  setReservationLineItems(
+    reservationLineItems.filter((li) => {
+      const ref = li.reservation_id;
+      return !(Array.isArray(ref) ? ref.includes(reservation.airtable_id) : ref === reservation.airtable_id);
+    })
+  );
+  setReservations(reservations.filter((r) => r.airtable_id !== reservation.airtable_id));
+  showToast("success", "Reservation deleted", reservation.guest_name);
 }
 
 /**

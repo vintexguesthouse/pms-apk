@@ -37,6 +37,12 @@ import {
   PAYMENT_STATUS_SELECT_ID,
   PAYMENT_DEPOSIT_INPUT_ID
 } from "./payments.js";
+import {
+  buildGuestIdentityFields,
+  wireGuestIdentityFields,
+  readGuestIdentity,
+  validateGuestIdentity
+} from "./guestIdentity.js";
 
 // ─────────────────────────────────────────────────────
 // Rate range constants
@@ -248,11 +254,10 @@ function _buildRoomBlock(room) {
           Charged Rate
           <span class="text-gray-600 font-normal ml-1">(base: ${_ksh(room.base_rate)})</span>
         </label>
-        <select id="ci-rate-${id}" data-room="${room.room_name}"
-          class="ci-rate-select w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2.5 text-sm text-white
-                 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-colors">
-          ${_buildRateOptions(room.base_rate, chargedRate)}
-        </select>
+        <input id="ci-rate-${id}" data-room="${room.room_name}" type="number" inputmode="numeric"
+          min="1" step="1" value="${chargedRate}" placeholder="Type any amount"
+          class="ci-rate-input w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2.5 text-sm text-white font-mono
+                 placeholder-gray-600 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-colors" />
         <div class="ci-variance-container mt-2 ${chargedRate === room.base_rate ? "hidden" : ""}" data-room="${room.room_name}">
           <p class="text-[10px] uppercase font-bold tracking-wider text-gray-500">
             Variance: <span class="ci-variance-value ${chargedRate > room.base_rate ? "text-emerald-400" : "text-red-400"}">
@@ -375,6 +380,13 @@ function _buildCheckInForm() {
         <input id="ci-guest-name" type="text" placeholder="Full name of guest"
           class="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2.5 text-sm text-white
                  placeholder-gray-600 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-colors" />
+      </div>
+
+      <div>
+        <p class="text-xs font-semibold text-gray-500 uppercase tracking-widest mb-2">
+          Guest contact &amp; ID <span class="normal-case tracking-normal text-gray-600">${isGroup ? "(lead guest — applies to all rooms)" : ""}</span>
+        </p>
+        ${buildGuestIdentityFields("ci")}
       </div>
 
       <div>
@@ -567,6 +579,22 @@ function _validateSharedFields() {
   let valid = hasGuest && hasNights;
   let message = !hasGuest ? "Guest name is required." : "Enter a valid number of nights.";
 
+  if (valid) {
+    const badRoom = _activeGroup.find((r) => !(Number(_rateSelections[r.room_name]) > 0));
+    if (badRoom) {
+      valid = false;
+      message = `Enter a rate for ${badRoom.room_name}.`;
+    }
+  }
+
+  if (valid) {
+    const idCheck = validateGuestIdentity(readGuestIdentity("ci"));
+    if (!idCheck.valid) {
+      valid = false;
+      message = idCheck.message;
+    }
+  }
+
   if (valid && _backdateEnabled) {
     const dateCheck = validateBackdateDate(_backdateDate);
     if (!dateCheck.valid) {
@@ -649,21 +677,26 @@ function _onRoomsListClick(e) {
 
 /** Delegated change handler for the rooms list — handles rate-select variance display. */
 function _onRoomsListChange(e) {
-  const rateSelect = e.target.closest(".ci-rate-select");
-  if (!rateSelect) return;
+  const rateInput = e.target.closest(".ci-rate-input");
+  if (!rateInput) return;
 
-  const roomName = rateSelect.dataset.room;
+  const roomName = rateInput.dataset.room;
   const room = _activeGroup.find((r) => r.room_name === roomName);
   if (!room) return;
 
-  const selectedRate = Number(rateSelect.value);
+  // Rates are typed freely now (no 100-KSH ladder) — an empty/invalid
+  // box stores NaN, which _validateSharedFields() treats as "not ready".
+  const selectedRate = rateInput.value === "" ? NaN : Number(rateInput.value);
   _rateSelections[roomName] = selectedRate;
+  _validateSharedFields();
 
   const varianceContainer = document.querySelector(`.ci-variance-container[data-room="${roomName}"]`);
   const varianceValue = varianceContainer?.querySelector(".ci-variance-value");
   const variance = selectedRate - Number(room.base_rate);
 
-  if (variance !== 0) {
+  if (!Number.isFinite(variance)) {
+    varianceContainer?.classList.add("hidden");
+  } else if (variance !== 0) {
     varianceContainer.classList.remove("hidden");
     varianceValue.textContent = `${variance > 0 ? "+" : ""}${variance} KSH`;
     varianceValue.className = `ci-variance-value ${variance > 0 ? "text-emerald-400" : "text-red-400"}`;
@@ -730,7 +763,11 @@ function _wireCheckInForm() {
   //    added later via _refreshModalBody() are interactive immediately —
   //    no re-wiring needed.
   roomsList.addEventListener("click", _onRoomsListClick);
+  roomsList.addEventListener("input", _onRoomsListChange);
   roomsList.addEventListener("change", _onRoomsListChange);
+
+  // 2b. Guest phone + ID/passport (shared inputs, never re-created)
+  wireGuestIdentityFields("ci", _validateSharedFields);
 
   // 3. Add-room dropdown (rebuilt each refresh, so wire it fresh here too)
   _wireAddRoomRow();
@@ -821,6 +858,7 @@ function _wireCheckInForm() {
     // that still wants them for local UI math (e.g. a receipt preview),
     // but api.js's bulkCheckIn() strips both before writing to Airtable,
     // since those are formula fields computed server-side.
+    const guestIdentity = readGuestIdentity("ci");
     const roomsData = _activeGroup.map((room) => {
       const roomType = _roomTypeSelections[room.room_name] ?? room.room_type;
       const chargedRate = Number(_rateSelections[room.room_name] ?? room.base_rate);
@@ -846,6 +884,7 @@ function _wireCheckInForm() {
         rate_variance: chargedRate - baseRate,
         grand_total: grandTotal,
         Client_Booking_Ref: clientBookingRef,
+        ...guestIdentity,
         payment_status: paymentStatus,
         amount_paid: amountPaid,
         // Omitted entirely (not sent as `false`) when the toggle is
