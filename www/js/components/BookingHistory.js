@@ -416,23 +416,23 @@ function _buildCard(row) {
           <div class="mt-1">${_paymentStatusBadge(row.payment_status)}</div>
         </div>
       </div>
-      <div class="flex items-center justify-between mt-2.5 pt-2.5 border-t border-gray-800/70">
+      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mt-2.5 pt-2.5 border-t border-gray-800/70">
         <p class="text-[11px] text-gray-600">Attended by <span class="text-gray-500">${_escapeHtml(row.attendant)}</span></p>
         <div class="flex items-center gap-1.5">
         ${
           _onReceipt
             ? `<button type="button" data-action="receipt" data-mode="download" data-booking-id="${row.id}"
-                class="text-[10px] px-2 py-1 rounded-md border bg-gray-800 hover:bg-brand-700 text-gray-400 hover:text-white border-gray-700 hover:border-brand-500 transition-colors font-medium">⬇ Receipt</button>
+                class="text-[11px] sm:text-[10px] px-2.5 py-1.5 sm:px-2 sm:py-1 rounded-md border bg-gray-800 hover:bg-brand-700 text-gray-400 hover:text-white border-gray-700 hover:border-brand-500 transition-colors font-medium">⬇ Receipt</button>
                ${
                  Capacitor.isNativePlatform()
                    ? ""
                    : `<button type="button" data-action="receipt" data-mode="print" data-booking-id="${row.id}"
-                class="text-[10px] px-2 py-1 rounded-md border bg-gray-800 hover:bg-brand-700 text-gray-400 hover:text-white border-gray-700 hover:border-brand-500 transition-colors font-medium">🖨 Print</button>`
+                class="text-[11px] sm:text-[10px] px-2.5 py-1.5 sm:px-2 sm:py-1 rounded-md border bg-gray-800 hover:bg-brand-700 text-gray-400 hover:text-white border-gray-700 hover:border-brand-500 transition-colors font-medium">🖨 Print</button>`
                }`
             : ""
         }
         <button type="button" data-action="delete-booking" data-booking-id="${row.id}"
-          class="bh-delete-btn text-[10px] px-2 py-1 rounded-md border transition-colors font-medium
+          class="bh-delete-btn text-[11px] sm:text-[10px] px-2.5 py-1.5 sm:px-2 sm:py-1 rounded-md border transition-colors font-medium
                  ${isPending
                    ? "bg-red-700 border-red-500 text-white"
                    : "bg-gray-800 hover:bg-red-900/40 text-gray-500 hover:text-red-400 border-gray-700 hover:border-red-700"}">

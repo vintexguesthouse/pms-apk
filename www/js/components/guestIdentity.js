@@ -42,14 +42,14 @@ export function buildGuestIdentityFields(prefix, initial = {}) {
           value="${_esc(initial.phone ?? "")}" placeholder="e.g. 0712 345 678"
           class="${INPUT_CLS}" />
       </div>
-      <div class="grid grid-cols-5 gap-2">
-        <div class="col-span-2">
+      <div class="grid grid-cols-1 min-[400px]:grid-cols-5 gap-2">
+        <div class="min-[400px]:col-span-2">
           <label class="block text-xs font-semibold text-gray-400 mb-1.5" for="${prefix}-id-type">ID type</label>
           <select id="${prefix}-id-type" class="${INPUT_CLS}">
             ${ID_TYPES.map((t) => `<option value="${t.value}" ${t.value === idType ? "selected" : ""}>${t.label}</option>`).join("")}
           </select>
         </div>
-        <div class="col-span-3">
+        <div class="min-[400px]:col-span-3">
           <label class="block text-xs font-semibold text-gray-400 mb-1.5" for="${prefix}-id-number">
             <span id="${prefix}-id-number-label">${idType === "passport" ? "Passport no." : "ID no."}</span>
           </label>

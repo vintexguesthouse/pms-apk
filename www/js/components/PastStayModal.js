@@ -205,7 +205,7 @@ function _buildForm() {
         <div id="ps-rates-section" class="space-y-2">${_buildRatesSection()}</div>
       </div>
 
-      <div class="grid grid-cols-2 gap-3">
+      <div class="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3">
         <div>
           <label class="block text-xs font-semibold text-gray-400 mb-1.5" for="ps-checkin-date">Check-in date</label>
           <input id="ps-checkin-date" type="date" value="${_todayISO()}"

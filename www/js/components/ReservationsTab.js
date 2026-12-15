@@ -274,7 +274,7 @@ function _buildPanel(reservation, lineItem, callbacks) {
       </div>`;
 
   return `
-    <div class="mt-3 rounded-xl border border-brand-700/40 bg-gray-900 px-4 py-4 space-y-3" data-panel-for="${_esc(lineItem.line_item_id)}">
+    <div class="mt-3 rounded-xl border border-brand-700/40 bg-gray-900 px-3 py-3 sm:px-4 sm:py-4 space-y-3" data-panel-for="${_esc(lineItem.line_item_id)}">
       <div class="flex items-center justify-between">
         <p class="text-sm font-semibold text-white">${isSwitch ? "Change room" : "Assign a room &amp; check in"}</p>
         <button type="button" data-action="panel-cancel" title="Close"
@@ -376,13 +376,13 @@ function _buildLineItemRow(reservation, lineItem, callbacks) {
   const cancelKey = `li:${lineItem.line_item_id}`;
   const cancelArmed = _pendingKeys.has(cancelKey);
 
-  const btnBase = "text-xs font-semibold px-3 py-2 rounded-lg border transition-colors";
+  const btnBase = "flex-1 sm:flex-none text-center text-xs font-semibold px-3 py-2.5 sm:py-2 rounded-lg border transition-colors";
   const quietBtn = "bg-gray-800 hover:bg-brand-700 border-gray-700 hover:border-brand-500 text-gray-300 hover:text-white";
 
   let rightHtml;
   if (isCheckedIn) {
     rightHtml = `
-      <div class="flex items-center gap-2">
+      <div class="flex items-center justify-between sm:justify-start gap-2">
         <span class="text-xs font-mono text-emerald-400">${_esc(lineItem.assigned_room_name ?? "—")}</span>
         ${
           canSwitch
@@ -395,7 +395,7 @@ function _buildLineItemRow(reservation, lineItem, callbacks) {
     rightHtml = `<span class="text-xs text-gray-600 italic">Cancelled</span>`;
   } else {
     rightHtml = `
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 w-full sm:w-auto">
         <button type="button" data-action="open-panel" data-mode="assign" data-line-item-id="${_esc(lineItem.line_item_id)}"
           class="${btnBase} ${quietBtn}">${panelOpen ? "Close" : "Assign room"}</button>
         <button type="button" data-action="cancel-line-item" data-line-item-id="${_esc(lineItem.line_item_id)}"
@@ -410,7 +410,7 @@ function _buildLineItemRow(reservation, lineItem, callbacks) {
   const qty = Number(lineItem.quantity ?? 1);
   return `
     <div class="py-3 border-t border-gray-800/70 first:border-t-0">
-      <div class="flex items-center justify-between gap-3">
+      <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <div class="min-w-0">
           <p class="text-sm text-white truncate">
             ${_esc(lineItem.category_name ?? lineItem.category_id ?? "Room")}
@@ -418,7 +418,7 @@ function _buildLineItemRow(reservation, lineItem, callbacks) {
           </p>
           <p class="text-xs text-gray-600 font-mono">${_ksh(lineItem.price_per_night_at_booking)} / night at booking</p>
         </div>
-        <div class="shrink-0">${rightHtml}</div>
+        <div class="sm:shrink-0">${rightHtml}</div>
       </div>
       ${panelOpen && (canAssign || canSwitch) ? _buildPanel(reservation, lineItem, callbacks) : ""}
     </div>
@@ -431,7 +431,7 @@ function _actionBtn(action, resId, label, armedLabel, armed, tone) {
     quiet: "bg-gray-800 hover:bg-red-900/40 border-gray-700 hover:border-red-700 text-gray-500 hover:text-red-400"
   };
   return `<button type="button" data-action="${action}" data-reservation-id="${_esc(resId)}"
-    class="text-[11px] font-semibold px-3 py-1.5 rounded-lg border transition-colors ${
+    class="text-[11px] font-semibold px-3 py-2.5 sm:py-1.5 rounded-lg border transition-colors ${
       armed ? "bg-red-700 border-red-500 text-white" : tones[tone]
     }">${armed ? armedLabel : label}</button>`;
 }
@@ -474,7 +474,7 @@ function _buildReservationCard(reservation, items, callbacks) {
       </div>
     </div>
 
-    <div class="grid grid-cols-3 gap-px rounded-lg overflow-hidden bg-gray-800 mt-3">
+    <div class="grid grid-cols-2 sm:grid-cols-3 gap-px rounded-lg overflow-hidden bg-gray-800 mt-3">
       <div class="bg-gray-950/70 px-3 py-2">
         <p class="text-[10px] uppercase tracking-wider text-gray-600 font-semibold">Check-in</p>
         <p class="text-xs text-gray-200 mt-0.5">${_fmtDate(reservation.check_in)}</p>
@@ -483,7 +483,7 @@ function _buildReservationCard(reservation, items, callbacks) {
         <p class="text-[10px] uppercase tracking-wider text-gray-600 font-semibold">Check-out</p>
         <p class="text-xs text-gray-200 mt-0.5">${_fmtDate(reservation.check_out)}</p>
       </div>
-      <div class="bg-gray-950/70 px-3 py-2">
+      <div class="bg-gray-950/70 px-3 py-2 col-span-2 sm:col-span-1">
         <p class="text-[10px] uppercase tracking-wider text-gray-600 font-semibold">Stay</p>
         <p class="text-xs text-gray-200 mt-0.5">${nights ? `${nights} night${nights === 1 ? "" : "s"}` : "—"} · ${reservation.num_guests ?? "—"} guest${Number(reservation.num_guests) === 1 ? "" : "s"}</p>
       </div>
@@ -491,7 +491,7 @@ function _buildReservationCard(reservation, items, callbacks) {
 
     ${reservation.notes ? `<p class="text-xs text-gray-500 italic mt-3">“${_esc(reservation.notes)}”</p>` : ""}
 
-    <div class="bg-gray-950/50 border border-gray-800 rounded-lg px-4 mt-3">
+    <div class="bg-gray-950/50 border border-gray-800 rounded-lg px-3 sm:px-4 mt-3">
       ${
         items.length === 0
           ? `<p class="text-xs text-gray-600 italic py-3">No rooms requested.</p>`
@@ -499,9 +499,9 @@ function _buildReservationCard(reservation, items, callbacks) {
       }
     </div>
 
-    <div class="flex items-center justify-between gap-2 mt-3">
+    <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mt-3">
       <span class="text-[10px] font-mono text-gray-700 truncate">${_esc(resId)}${reservation.source ? ` · ${_esc(reservation.source)}` : ""}</span>
-      <div class="flex items-center gap-1.5">${actions}</div>
+      <div class="grid grid-flow-col auto-cols-fr gap-1.5 sm:flex sm:items-center">${actions}</div>
     </div>
   `;
 
@@ -514,12 +514,12 @@ function _buildReservationCard(reservation, items, callbacks) {
     const panelInside = _panel != null && items.some((li) => li.line_item_id === _panel.lineItemId);
     const isOpen = _openDetails.has(resId) || panelInside;
     return `
-      <details class="reservation-card bg-gray-900/60 border border-gray-800 rounded-xl px-5 py-4 opacity-70 hover:opacity-100 transition-opacity"
+      <details class="reservation-card bg-gray-900/60 border border-gray-800 rounded-xl px-3 py-3 sm:px-5 sm:py-4 opacity-70 hover:opacity-100 transition-opacity"
         data-reservation-id="${_esc(resId)}" ${isOpen ? "open" : ""}>
         <summary class="cursor-pointer flex items-center justify-between gap-3 list-none">
           <div class="min-w-0">
             <span class="text-sm font-semibold text-gray-300">${_esc(reservation.guest_name ?? "—")}</span>
-            <span class="text-xs text-gray-600 ml-2">${_fmtDate(reservation.check_in)} → ${_fmtDate(reservation.check_out)}</span>
+            <span class="block sm:inline text-xs text-gray-600 sm:ml-2">${_fmtDate(reservation.check_in)} → ${_fmtDate(reservation.check_out)}</span>
           </div>
           ${_statusBadge(bucket)}
         </summary>
@@ -531,7 +531,7 @@ function _buildReservationCard(reservation, items, callbacks) {
   return `
     <div class="reservation-card bg-gray-900/60 border ${
       arrival.days === 0 ? "border-amber-700/50" : "border-gray-800"
-    } rounded-xl px-5 py-4 ${done ? "opacity-90" : ""}" data-reservation-id="${_esc(resId)}">
+    } rounded-xl px-3 py-3 sm:px-5 sm:py-4 ${done ? "opacity-90" : ""}" data-reservation-id="${_esc(resId)}">
       ${bodyHtml}
     </div>
   `;

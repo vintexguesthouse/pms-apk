@@ -613,7 +613,7 @@ function _renderExpenses() {
         class="flex items-start bg-gray-900 border border-gray-800 rounded-xl px-4 py-3
                hover:border-gray-700 transition-colors">
 
-        <div class="shrink-0 text-right min-w-[90px] mr-4">
+        <div class="shrink-0 text-right min-w-[80px] sm:min-w-[90px] mr-3 sm:mr-4">
           <p class="text-sm font-bold text-white font-mono">${_ksh(amount)}</p>
           <span class="inline-block mt-1 text-[10px] font-semibold uppercase tracking-wider
                        px-2 py-0.5 rounded-full bg-brand-900/50 text-brand-300 border border-brand-800/40">

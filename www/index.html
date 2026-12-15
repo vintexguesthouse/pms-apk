@@ -307,12 +307,12 @@
       </aside>
 
       <!-- ── MAIN CONTENT AREA ── -->
-      <main class="flex-1 md:ml-64 flex flex-col min-h-screen">
+      <main class="flex-1 min-w-0 md:ml-64 flex flex-col min-h-screen">
         <!-- Sticky top header -->
         <header
           id="app-header"
-          class="no-print sticky top-0 z-20 bg-gray-950/90 backdrop-blur border-b border-gray-800 px-6 py-4 flex items-center justify-between">
-          <div class="flex items-center gap-3">
+          class="no-print sticky top-0 z-20 bg-gray-950/90 backdrop-blur border-b border-gray-800 px-3 sm:px-6 py-3 sm:py-4 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-3 min-w-0">
             <!-- Hamburger (mobile only) -->
             <button
               type="button"
@@ -323,9 +323,9 @@
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
               </svg>
             </button>
-            <div>
-              <h1 id="page-title" class="text-lg font-semibold text-white">Room Dashboard</h1>
-              <p class="text-xs text-gray-500 mt-0.5">Live occupancy — <span id="header-date"></span></p>
+            <div class="min-w-0">
+              <h1 id="page-title" class="text-base sm:text-lg font-semibold text-white truncate">Room Dashboard</h1>
+              <p class="text-xs text-gray-500 mt-0.5 truncate">Live occupancy — <span id="header-date"></span></p>
             </div>
           </div>
 
@@ -368,14 +368,14 @@
         </header>
 
         <!-- ── PAGE CONTENT SWITCHER ── -->
-        <div id="page-content" class="flex-1 p-6">
+        <div id="page-content" class="flex-1 p-3 sm:p-6">
           <!-- DASHBOARD VIEW -->
           <div id="view-dashboard">
             <!-- Status filter bar — sticky beneath the header -->
             <div
               id="room-filter-bar"
               style="top: var(--header-height, 73px)"
-              class="no-print sticky z-10 -mt-6 mb-4 py-3 bg-gray-950/95 backdrop-blur border-b border-gray-800 flex items-center gap-2 overflow-x-auto">
+              class="no-print sticky z-10 -mt-3 sm:-mt-6 mb-4 py-3 bg-gray-950/95 backdrop-blur border-b border-gray-800 flex items-center gap-2 overflow-x-auto">
               <button
                 type="button"
                 data-filter="all"
@@ -433,7 +433,7 @@
             <div class="max-w-2xl mb-8">
               <h2 class="text-base font-semibold text-white mb-4">Log New Expense</h2>
               <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 space-y-4">
-                <div class="grid grid-cols-2 gap-4">
+                <div class="grid grid-cols-1 min-[420px]:grid-cols-2 gap-4">
                   <!-- Amount -->
                   <div>
                     <label
@@ -598,7 +598,7 @@
           </button>
         </div>
         <input type="hidden" id="edit-expense-id" />
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-semibold text-gray-400 mb-1.5">Amount (KSH)</label>
             <input
@@ -649,7 +649,7 @@
     ═══════════════════════════════════════════════════════════════ -->
     <div
       id="toast"
-      class="no-print fixed bottom-6 right-6 z-[90] max-w-xs bg-gray-800 border border-gray-700 rounded-xl shadow-xl px-4 py-3 flex items-start gap-3 translate-y-10 opacity-0 transition-all duration-300 pointer-events-none">
+      class="no-print fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-[90] max-w-[calc(100vw-2rem)] sm:max-w-xs bg-gray-800 border border-gray-700 rounded-xl shadow-xl px-4 py-3 flex items-start gap-3 translate-y-10 opacity-0 transition-all duration-300 pointer-events-none">
       <span id="toast-icon" class="text-lg mt-0.5">✅</span>
       <div>
         <p id="toast-title" class="text-sm font-semibold text-white"></p>
